@@ -29,7 +29,6 @@ enum Workspace: String, CaseIterable, Identifiable {
         }
     }
 
-    /// Selected-row color (purple for Speaking and Study, green elsewhere – as in the web app).
     var accent: Color {
         switch self {
         case .speaking, .study: Theme.purple
@@ -38,41 +37,114 @@ enum Workspace: String, CaseIterable, Identifiable {
     }
 }
 
-enum ActiveSheet: String, Identifiable {
-    case passport, profile, newHabit, reset, newGoal, transaction, transfer
-    var id: String { rawValue }
+/// Which modal is showing. `nil` ids mean "create new".
+enum ActiveSheet: Identifiable, Hashable {
+    case profile, reset, transaction
+    case habit(UUID?)
+    case goal(UUID?)
+    case book(UUID?)
+    case chapter(bookID: UUID, chapterID: UUID?)
+    case tip(UUID?)
+    case routine(UUID?)
+    case reminder(UUID?)
+    case attachment(Attachment)
+
+    var id: String { String(describing: self) }
+}
+
+// MARK: - Date helpers
+
+extension Date {
+    private static let dayFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "yyyy-MM-dd"
+        return f
+    }()
+    private static let stampFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "hh:mm a • M/d/yyyy"
+        return f
+    }()
+    private static let clockFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "HH:mm"
+        return f
+    }()
+
+    /// "2026-12-01" – used as a stable key for per-day data.
+    var dayKey: String { Date.dayFormatter.string(from: self) }
+    var stamp: String { Date.stampFormatter.string(from: self) }
+    var clock24: String { Date.clockFormatter.string(from: self) }
+}
+
+// MARK: - User
+
+struct UserProfile: Codable, Equatable {
+    var name = ""
+    var username = ""
+    var salt = ""
+    var passwordHash = ""
+    var photoData: Data?
+}
+
+// MARK: - Attachments (photo / PDF copied into the app's folder, or a web link)
+
+struct Attachment: Codable, Hashable {
+    enum Kind: String, Codable { case image, pdf, link }
+    var kind: Kind
+    /// File name inside the Attachments folder, or the URL string for links.
+    var value: String
+    var displayName: String
+
+    var icon: String {
+        switch kind {
+        case .image: "photo"
+        case .pdf: "doc.richtext"
+        case .link: "link"
+        }
+    }
 }
 
 // MARK: - Habits
 
-struct Habit: Identifiable, Hashable {
-    let id = UUID()
+struct Habit: Identifiable, Hashable, Codable {
+    var id = UUID()
     var title: String
     var timeRange: String
+    /// Label shown on the attachment pill.
     var reference: String
-    var streak: Int
-    var isDone = true
     var frequency = "Daily"
+    /// Day keys ("yyyy-MM-dd") on which the habit was checked off.
+    var completedDays: [String] = []
+    var attachment: Attachment?
 
-    static let samples: [Habit] = [
-        Habit(title: "Daily Book Reading (30 Mins)", timeRange: "07:30 AM - 08:00 AM", reference: "Atomic Habits Notes", streak: 5),
-        Habit(title: "Physical Workout & Exercise (45 Mins)", timeRange: "05:00 PM - 05:45 PM", reference: "Strength Routine", streak: 4),
-        Habit(title: "Learning a New Skill (Web Architecture & TypeScript)", timeRange: "08:30 PM - 09:30 PM", reference: "System Documentation", streak: 6),
-        Habit(title: "Speaking Practice & Presentation Rehearsal", timeRange: "09:45 PM - 10:15 PM", reference: "Vocal Modulation", streak: 3),
-        Habit(title: "Productivity Deep Work Session (2 Hours)", timeRange: "09:00 AM - 11:00 AM", reference: "Deep Work Flow", streak: 7),
-        Habit(title: "Daily Reflection & Evening Journaling", timeRange: "10:30 PM - 10:50 PM", reference: "Day In Review", streak: 8),
-    ]
+    var isDoneToday: Bool { completedDays.contains(Date().dayKey) }
+
+    var streak: Int {
+        let cal = Calendar.current
+        var day = Date()
+        if !completedDays.contains(day.dayKey) {
+            day = cal.date(byAdding: .day, value: -1, to: day) ?? day
+        }
+        var count = 0
+        while completedDays.contains(day.dayKey), count < 5000 {
+            count += 1
+            day = cal.date(byAdding: .day, value: -1, to: day) ?? day
+        }
+        return count
+    }
 }
 
-struct HabitStack: Identifiable, Hashable {
-    let id = UUID()
+struct HabitStack: Identifiable, Hashable, Codable {
+    var id = UUID()
     var trigger: String
     var action: String
 }
 
 // MARK: - Goals
 
-enum GoalKind: String, CaseIterable, Identifiable {
+enum GoalKind: String, CaseIterable, Identifiable, Codable {
     case daily = "Daily", weekly = "Weekly", longTerm = "Long-Term"
     var id: String { rawValue }
     var tagColors: (fg: Color, bg: Color) {
@@ -84,57 +156,103 @@ enum GoalKind: String, CaseIterable, Identifiable {
     }
 }
 
-struct Goal: Identifiable, Hashable {
-    let id = UUID()
+struct Goal: Identifiable, Hashable, Codable {
+    var id = UUID()
     var kind: GoalKind
     var category: String
     var title: String
     var detail: String
     var progress: Double
-    var target: String
+    var targetDate: Date
     var isCompleted: Bool { progress >= 1 }
-
-    static let samples: [Goal] = [
-        Goal(kind: .daily, category: "Academic",
-             title: "Master HSC Physics Dynamics & Calculus Problem Sets",
-             detail: "Complete 50 Board Creative Questions and achieve 100% conceptual mastery.",
-             progress: 0.65, target: "2026-12-03"),
-        Goal(kind: .weekly, category: "Communication",
-             title: "Record 3 Camera Speaking Practice Rehearsals",
-             detail: "Conduct video speech recordings in Media Studio to refine vocal clarity and pacing.",
-             progress: 0.40, target: "2026-12-08"),
-        Goal(kind: .longTerm, category: "Milestone",
-             title: "Secure Golden A+ (GPA 5.0) in HSC Board Examination",
-             detail: "Consistent top-tier academic score across Physics, Chemistry, and Higher Mathematics.",
-             progress: 0.55, target: "2027-04-01"),
-    ]
 }
 
 // MARK: - Notifications
 
-enum NotificationKind { case habits, goals, tasks
+enum NotificationKind: String, Codable {
+    case habits, goals, tasks, study
+
     var icon: String {
         switch self {
         case .habits: "sparkles"
         case .goals: "exclamationmark.circle"
         case .tasks: "checkmark.circle"
+        case .study: "book"
         }
     }
-    var tint: Color { self == .habits ? Theme.orange : Theme.green }
+    var tint: Color {
+        switch self {
+        case .habits: Theme.orange
+        case .goals: Theme.muted
+        case .tasks: Theme.green
+        case .study: Theme.purple
+        }
+    }
 }
 
-struct AppNotification: Identifiable, Hashable {
-    let id = UUID()
+struct AppNotification: Identifiable, Hashable, Codable {
+    var id = UUID()
     var kind: NotificationKind
     var title: String
     var message: String
-    var timestamp: String
+    var date: Date
     var unread: Bool
+}
+
+// MARK: - Sounds & reminders
+
+enum SoundChoice: Codable, Hashable {
+    case system(String)
+    case custom(String)
+
+    var displayName: String {
+        switch self {
+        case .system(let name), .custom(let name): name
+        }
+    }
+}
+
+struct StudyReminder: Identifiable, Hashable, Codable {
+    var id = UUID()
+    var title: String
+    var hour: Int
+    var minute: Int
+    var repeatsDaily = true
+    var enabled = true
+    var sound: SoundChoice = .system("Glass")
+    var lastFiredKey: String?
+
+    var timeString: String {
+        let h12 = hour % 12 == 0 ? 12 : hour % 12
+        return String(format: "%d:%02d %@", h12, minute, hour < 12 ? "AM" : "PM")
+    }
+}
+
+/// Daily hour targets (Sleep / Study / Work).
+struct DayTargets: Codable, Hashable {
+    var sleep = 7.0
+    var study = 4.0
+    var work = 2.0
+}
+
+struct AppSettings: Codable {
+    var soundEnabled = true
+    var defaultSound: SoundChoice = .system("Glass")
+    var customSounds: [String] = []
+    var dailyStudyTarget: Double = 2
+    var languages: [String] = ["English (US)"]
+    /// Optional so files saved by older versions still decode.
+    var defaultTargets: DayTargets?
+
+    var dayTargets: DayTargets {
+        get { defaultTargets ?? DayTargets() }
+        set { defaultTargets = newValue }
+    }
 }
 
 // MARK: - Growth tips
 
-enum TipCategory: String, CaseIterable, Identifiable {
+enum TipCategory: String, CaseIterable, Identifiable, Codable {
     case speaking = "Public Speaking", productivity = "Productivity", mindset = "Mindset", wellness = "Wellness"
     var id: String { rawValue }
     var icon: String {
@@ -163,124 +281,166 @@ enum TipCategory: String, CaseIterable, Identifiable {
     }
 }
 
-struct GrowthTip: Identifiable, Hashable {
-    let id = UUID()
+struct GrowthTip: Identifiable, Hashable, Codable {
+    var id = UUID()
     var category: TipCategory
     var title: String
     var body: String
     var action: String
     var bookmarked = false
-
-    static let samples: [GrowthTip] = [
-        GrowthTip(category: .speaking, title: "The 2-Second Strategic Pause in Public Speaking",
-                  body: "When you feel the urge to say \"um\", \"ah\", or \"like\", replace the filler word with complete silence for 2 seconds.",
-                  action: "During your next MacBook video rehearsal, pause and breathe for 2 full seconds before answering or switching slides."),
-        GrowthTip(category: .speaking, title: "Camera Eye Contact: The Lens is Your Audience",
-                  body: "Looking at your screen image breaks eye contact with viewers. Staring directly into the MacBook camera lens creates intimate connection.",
-                  action: "Stick a small yellow dot right beside your webcam lens. Look at the dot whenever delivering your core takeaway."),
-        // Placeholder tips so the "8 actionable principles" counter matches the web app.
-        GrowthTip(category: .productivity, title: "Two-Minute Rule for Small Tasks",
-                  body: "If a task takes less than two minutes, do it immediately instead of scheduling it.",
-                  action: "Clear every sub-two-minute item from your inbox before starting deep work."),
-        GrowthTip(category: .productivity, title: "Time-Box Deep Work Blocks",
-                  body: "Protect a fixed 2-hour window with notifications off and one clear deliverable.",
-                  action: "Tomorrow, set a 2-hour timer and write the single outcome on a sticky note first."),
-        GrowthTip(category: .mindset, title: "Review Wins Before Gaps",
-                  body: "Start your evening reflection by naming three wins, then pick one improvement.",
-                  action: "In tonight's journaling, list three wins before anything else."),
-        GrowthTip(category: .mindset, title: "Identity-Based Habits",
-                  body: "Frame habits as who you are becoming, not just what you want to achieve.",
-                  action: "Rewrite one habit title as \"I am someone who …\"."),
-        GrowthTip(category: .wellness, title: "20-20-20 Eye Break",
-                  body: "Every 20 minutes, look at something 20 feet away for 20 seconds to reduce eye strain.",
-                  action: "Set a repeating 20-minute timer during your next study session."),
-        GrowthTip(category: .wellness, title: "Hydrate Before Caffeine",
-                  body: "Drink a full glass of water within 15 minutes of waking, before your first coffee.",
-                  action: "Place a filled water bottle beside your bed tonight."),
-    ]
 }
 
 // MARK: - Expenses
 
-enum TxType: String, CaseIterable, Identifiable {
+enum TxType: String, CaseIterable, Identifiable, Codable {
     case income = "Income", expense = "Expense"
     var id: String { rawValue }
 }
 
-struct Transaction: Identifiable, Hashable {
-    let id = UUID()
+struct Transaction: Identifiable, Hashable, Codable {
+    var id = UUID()
     var date: Date
     var type: TxType
     var account: String
     var category: String
     var amount: Double
+    /// Optional transaction slip / receipt (image or PDF).
+    var slip: Attachment?
 }
 
 // MARK: - Study
 
-struct Chapter: Identifiable, Hashable {
-    let id = UUID()
-    var number: Int
+struct Chapter: Identifiable, Hashable, Codable {
+    var id = UUID()
     var title: String
-    var isDone: Bool
+    var targetHours: Double = 0
+    var isDone = false
 }
 
-struct Textbook: Identifiable, Hashable {
-    let id = UUID()
+struct Textbook: Identifiable, Hashable, Codable {
+    var id = UUID()
     var name: String
-    var accent: Color
-    var chapters: [Chapter]
+    var colorIndex: Int = 0
+    var targetHours: Double = 0
+    var chapters: [Chapter] = []
 
+    static let palette: [Color] = [
+        Color(hex: 0x4F63E8), Color(hex: 0x8B5CF6), Color(hex: 0x34A07A), Color(hex: 0x2BAA9A),
+        Color(hex: 0xE8832A), Color(hex: 0xE0476B), Color(hex: 0x3C9A52), Color(hex: 0x3B8FD1),
+    ]
+
+    var accent: Color { Textbook.palette[abs(colorIndex) % Textbook.palette.count] }
     var doneCount: Int { chapters.filter(\.isDone).count }
     var progress: Double { chapters.isEmpty ? 0 : Double(doneCount) / Double(chapters.count) }
-
-    static func make(_ name: String, _ accent: Color, total: Int, done: Int, titles: [String] = []) -> Textbook {
-        let chapters = (1...total).map { i in
-            Chapter(number: i, title: i <= titles.count ? titles[i - 1] : "Topic Set \(i)", isDone: i <= done)
-        }
-        return Textbook(name: name, accent: accent, chapters: chapters)
-    }
-
-    static let samples: [Textbook] = [
-        make("Physics 1st Paper", Color(hex: 0x4F63E8), total: 10, done: 3, titles: [
-            "Physical World & Measurement", "Vectors", "Dynamics", "Newtonian Mechanics",
-            "Work, Energy & Power", "Gravitation", "Structural Properties of Matter",
-            "Periodic Motion", "Waves", "Ideal Gas & Kinetic Theory"]),
-        make("Physics 2nd Paper", Color(hex: 0x8B5CF6), total: 11, done: 2),
-        make("Chemistry 1st Paper", Color(hex: 0x34A07A), total: 5, done: 2),
-        make("Chemistry 2nd Paper", Color(hex: 0x2BAA9A), total: 5, done: 1),
-        make("Higher Mathematics 1st Paper", Color(hex: 0xE8832A), total: 10, done: 4),
-        make("Higher Mathematics 2nd Paper", Color(hex: 0xE0476B), total: 10, done: 2),
-        make("Botany (Biology 1st Paper)", Color(hex: 0x3C9A52), total: 12, done: 2),
-        make("Information & Communication Technology", Color(hex: 0x3B8FD1), total: 6, done: 2),
-    ]
 }
 
-struct StudyLog: Identifiable, Hashable {
-    let id = UUID()
+struct StudyLog: Identifiable, Hashable, Codable {
+    var id = UUID()
     var title: String
     var note: String
     var hours: Double
+    var date: Date
+    var bookID: UUID?
+    var chapterID: UUID?
 }
 
-// MARK: - Routine / Practice
+// MARK: - Routine (with Target vs. Actual)
 
-struct RoutineLog: Identifiable, Hashable {
-    let id = UUID()
-    var date: String
-    var sleep: Double
-    var study: Double
-    var work: Double
-    var timeline: String
-    var studyNotes: String
-    var diet: String
-    var insight: String
+struct RoutineTask: Identifiable, Hashable, Codable {
+    var id = UUID()
+    var title: String
+    var isDone = false
 }
 
-struct PracticeLog: Identifiable, Hashable {
-    let id = UUID()
+struct TargetComparison: Identifiable {
+    var name: String
+    var icon: String
+    var target: Double
+    var actual: Double
+
+    var id: String { name }
+    var met: Bool { actual >= target }
+    var difference: Double { actual - target }
+    var ratio: Double { target > 0 ? actual / target : 0 }
+
+    /// "Goal Met" / "Goal Met (+1.0h)" / "−1.0h shortfall"
+    var summary: String {
+        if met { return difference > 0.049 ? String(format: "Goal Met (+%.1fh)", difference) : "Goal Met" }
+        return String(format: "−%.1fh shortfall", -difference)
+    }
+
+    /// "Target: 7.0h | Actual: 6.0h"
+    var detail: String { String(format: "Target: %.1fh | Actual: %.1fh", target, actual) }
+}
+
+struct RoutineLog: Identifiable, Hashable, Codable {
+    var id = UUID()
+    var date: Date
+    var sleep: Double = 0
+    var study: Double = 0
+    var work: Double = 0
+    var timeline = ""
+    var studyNotes = ""
+    var diet = ""
+    var insight = ""
+    /// Optional so entries saved by older versions still decode.
+    var targets: DayTargets?
+    var tasks: [RoutineTask]?
+
+    var customTasks: [RoutineTask] { tasks ?? [] }
+
+    var comparisons: [TargetComparison] {
+        guard let t = targets else { return [] }
+        var rows: [TargetComparison] = []
+        if t.sleep > 0 { rows.append(TargetComparison(name: "Sleep", icon: "moon.zzz", target: t.sleep, actual: sleep)) }
+        if t.study > 0 { rows.append(TargetComparison(name: "Study", icon: "book", target: t.study, actual: study)) }
+        if t.work > 0 { rows.append(TargetComparison(name: "Work", icon: "briefcase", target: t.work, actual: work)) }
+        return rows
+    }
+}
+
+struct PracticeLog: Identifiable, Hashable, Codable {
+    var id = UUID()
     var language: String
     var mode: String
     var seconds: Int
     var date: Date
+}
+
+// MARK: - Everything that is saved to disk
+
+struct AppData: Codable {
+    var profile: UserProfile?
+    var habits: [Habit] = []
+    var stacks: [HabitStack] = []
+    var goals: [Goal] = []
+    var notifications: [AppNotification] = []
+    var tips: [GrowthTip] = []
+    var transactions: [Transaction] = []
+    var books: [Textbook] = []
+    var studyLogs: [StudyLog] = []
+    var routines: [RoutineLog] = []
+    var practiceLogs: [PracticeLog] = []
+    var reminders: [StudyReminder] = []
+    var settings = AppSettings()
+
+    init() {}
+
+    // Tolerant decoding: files saved by older versions still load after you add new fields.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        profile = try c.decodeIfPresent(UserProfile.self, forKey: .profile)
+        habits = try c.decodeIfPresent([Habit].self, forKey: .habits) ?? []
+        stacks = try c.decodeIfPresent([HabitStack].self, forKey: .stacks) ?? []
+        goals = try c.decodeIfPresent([Goal].self, forKey: .goals) ?? []
+        notifications = try c.decodeIfPresent([AppNotification].self, forKey: .notifications) ?? []
+        tips = try c.decodeIfPresent([GrowthTip].self, forKey: .tips) ?? []
+        transactions = try c.decodeIfPresent([Transaction].self, forKey: .transactions) ?? []
+        books = try c.decodeIfPresent([Textbook].self, forKey: .books) ?? []
+        studyLogs = try c.decodeIfPresent([StudyLog].self, forKey: .studyLogs) ?? []
+        routines = try c.decodeIfPresent([RoutineLog].self, forKey: .routines) ?? []
+        practiceLogs = try c.decodeIfPresent([PracticeLog].self, forKey: .practiceLogs) ?? []
+        reminders = try c.decodeIfPresent([StudyReminder].self, forKey: .reminders) ?? []
+        settings = try c.decodeIfPresent(AppSettings.self, forKey: .settings) ?? AppSettings()
+    }
 }

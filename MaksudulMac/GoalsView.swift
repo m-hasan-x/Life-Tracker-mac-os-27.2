@@ -29,7 +29,7 @@ struct GoalsView: View {
             PageHeader(icon: "scope", tint: Theme.purple, title: "Personal Goals & Targets",
                        badge: "\(store.goals.filter(\.isCompleted).count) Completed",
                        subtitle: "Daily habits anchor milestones, goals drive the destination") {
-                Button { store.activeSheet = .newGoal } label: { Label("Create New Goal", systemImage: "plus") }
+                Button { store.activeSheet = .goal(nil) } label: { Label("Create New Goal", systemImage: "plus") }
                     .buttonStyle(FilledButtonStyle(tint: Theme.purple))
             }
 
@@ -42,8 +42,15 @@ struct GoalsView: View {
                 Spacer()
             }
 
-            LazyVGrid(columns: columns, spacing: 20) {
-                ForEach(visible) { goal in GoalCard(goal: goal) }
+            if visible.isEmpty {
+                EmptyState(icon: "scope", title: "No goals here yet",
+                           message: "Create a goal to track a target and its progress.",
+                           actionTitle: "Create New Goal") { store.activeSheet = .goal(nil) }
+                    .card()
+            } else {
+                LazyVGrid(columns: columns, spacing: 20) {
+                    ForEach(visible) { goal in GoalCard(goal: goal) }
+                }
             }
         }
     }
@@ -59,14 +66,17 @@ struct GoalCard: View {
                 Pill(text: goal.kind.rawValue.uppercased(), fg: goal.kind.tagColors.fg, bg: goal.kind.tagColors.bg)
                 Pill(text: goal.category)
                 Spacer()
-                Button {} label: { Image(systemName: "pencil") }.buttonStyle(.plain).foregroundStyle(Theme.muted)
-                Button { store.goals.removeAll { $0.id == goal.id } } label: { Image(systemName: "trash") }
+                Button { store.activeSheet = .goal(goal.id) } label: { Image(systemName: "pencil") }
+                    .buttonStyle(.plain).foregroundStyle(Theme.muted)
+                Button { store.remove(goal.id, \.goals) } label: { Image(systemName: "trash") }
                     .buttonStyle(.plain).foregroundStyle(Theme.muted)
             }
             Text(goal.title).font(.system(size: 18, weight: .bold)).foregroundStyle(Theme.ink)
                 .fixedSize(horizontal: false, vertical: true)
-            Text(goal.detail).font(.system(size: 14)).foregroundStyle(Theme.muted)
-                .fixedSize(horizontal: false, vertical: true)
+            if !goal.detail.isEmpty {
+                Text(goal.detail).font(.system(size: 14)).foregroundStyle(Theme.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
 
             VStack(spacing: 8) {
                 HStack {
@@ -90,7 +100,7 @@ struct GoalCard: View {
 
             Divider()
             HStack {
-                Label("Target: \(goal.target)", systemImage: "calendar")
+                Label("Target: \(goal.targetDate.dayKey)", systemImage: "calendar")
                     .font(.system(size: 13, design: .monospaced)).foregroundStyle(Theme.muted)
                 Spacer()
                 Text(goal.isCompleted ? "Completed" : "In Progress")
@@ -105,7 +115,7 @@ struct GoalCard: View {
         Button { store.bump(goal, by: delta) } label: {
             Text(title).font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.muted)
                 .padding(.horizontal, 14).padding(.vertical, 8)
-                .background(Capsule().fill(Theme.faint))
+                .background(Capsule().fill(Color.white.opacity(0.6)))
         }
         .buttonStyle(.plain)
     }

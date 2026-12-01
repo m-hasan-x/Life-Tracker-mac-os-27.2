@@ -1,4 +1,5 @@
 import SwiftUI
+import Combine
 
 struct SpeakingView: View {
     @EnvironmentObject var store: AppStore
@@ -6,14 +7,15 @@ struct SpeakingView: View {
     enum Tab { case video, voice, logs }
 
     @State private var tab: Tab = .video
-    @State private var languages = ["English (US)", "English (UK)", "Bangla"]
-    @State private var language = "English (US)"
+    @State private var languageChoice: String?
     @State private var isRecording = false
     @State private var seconds = 0
     @State private var showAddLanguage = false
     @State private var newLanguage = ""
 
     private let timer = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
+
+    private var language: String { languageChoice ?? store.settings.languages.first ?? "English (US)" }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -45,7 +47,7 @@ struct SpeakingView: View {
                         .font(.system(size: 13)).foregroundStyle(Theme.muted)
                 }
                 Spacer()
-                Pill(text: "Offline IndexedDB Enabled", fg: Theme.greenDark, bg: Theme.greenSoft)
+                Pill(text: "Saved Locally", fg: Theme.greenDark, bg: Theme.greenSoft)
             }
             HStack(spacing: 10) {
                 tabButton("Video Studio (Webcam)", "video", .video)
@@ -57,7 +59,7 @@ struct SpeakingView: View {
     }
 
     private func tabButton(_ title: String, _ icon: String, _ t: Tab) -> some View {
-        Button { tab = t } label: {
+        Button { withAnimation(Theme.spring) { tab = t } } label: {
             Label(title, systemImage: icon)
                 .font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(tab == t ? Color.white : Theme.muted)
@@ -71,8 +73,8 @@ struct SpeakingView: View {
         HStack(spacing: 14) {
             Label("Speech Language:", systemImage: "character.bubble")
                 .font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.ink.opacity(0.75))
-            Picker("", selection: $language) {
-                ForEach(languages, id: \.self) { Text($0).tag($0) }
+            Picker("", selection: Binding(get: { language }, set: { languageChoice = $0 })) {
+                ForEach(store.settings.languages, id: \.self) { Text($0).tag($0) }
             }
             .labelsHidden().frame(width: 160)
             Button("+ Add Language") { showAddLanguage = true }
@@ -82,7 +84,10 @@ struct SpeakingView: View {
                         TextField("Language name", text: $newLanguage).frame(width: 160)
                         Button("Add") {
                             let l = newLanguage.trimmingCharacters(in: .whitespaces)
-                            if !l.isEmpty { languages.append(l); language = l }
+                            if !l.isEmpty, !store.settings.languages.contains(l) {
+                                store.settings.languages.append(l)
+                                languageChoice = l
+                            }
                             newLanguage = ""; showAddLanguage = false
                         }
                     }
@@ -93,12 +98,12 @@ struct SpeakingView: View {
             Text(String(format: "%02d:%02d", seconds / 60, seconds % 60))
                 .font(.system(size: 24, weight: .bold, design: .monospaced))
                 .padding(.horizontal, 18).padding(.vertical, 8)
-                .background(RoundedRectangle(cornerRadius: 10).fill(Color.white))
-                .overlay(RoundedRectangle(cornerRadius: 10).stroke(Theme.line))
+                .background(RoundedRectangle(cornerRadius: 10).fill(Color.white.opacity(0.7)))
+                .overlay(RoundedRectangle(cornerRadius: 10).stroke(Theme.glassBorder))
         }
         .padding(16)
-        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Theme.canvas))
-        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Theme.line))
+        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color.white.opacity(0.4)))
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Theme.glassBorder))
     }
 
     private func stage(icon: String, hint: String, mode: String) -> some View {
@@ -142,12 +147,8 @@ struct SpeakingView: View {
 
     @ViewBuilder private var logs: some View {
         if store.practiceLogs.isEmpty {
-            VStack(spacing: 10) {
-                Image(systemName: "film").font(.system(size: 34)).foregroundStyle(Theme.muted.opacity(0.5))
-                Text("No practice logs yet").font(.system(size: 16, weight: .semibold))
-                Text("Record a session in Video or Voice Studio to see it here.").foregroundStyle(Theme.muted)
-            }
-            .frame(maxWidth: .infinity, minHeight: 280)
+            EmptyState(icon: "film", title: "No practice logs yet",
+                       message: "Record a session in Video or Voice Studio to see it here.")
         } else {
             VStack(spacing: 10) {
                 ForEach(store.practiceLogs) { log in
@@ -158,6 +159,8 @@ struct SpeakingView: View {
                         Text(String(format: "%02d:%02d", log.seconds / 60, log.seconds % 60))
                             .font(.system(size: 13, design: .monospaced)).foregroundStyle(Theme.muted)
                         Text(log.date, style: .time).font(.system(size: 13)).foregroundStyle(Theme.muted)
+                        Button { store.remove(log.id, \.practiceLogs) } label: { Image(systemName: "trash") }
+                            .buttonStyle(.plain).foregroundStyle(Theme.muted)
                     }
                     .padding(14)
                     .card(radius: 14)

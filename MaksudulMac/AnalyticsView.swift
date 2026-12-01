@@ -10,12 +10,24 @@ struct AnalyticsView: View {
 
     @State private var range: Range = .week
 
-    private let weekdays = ["Wed", "Thu", "Fri", "Sat", "Sun", "Mon", "Tue"]
-    private let domains: [(String, Int)] = [("Work", 2), ("Mind", 2), ("Body", 1), ("Mindfulness", 1)] // sample
     private let heatColumns = Array(repeating: GridItem(.flexible(), spacing: 14), count: 10)
 
-    private var velocity: [Int] { [0, 0, 0, 0, 0, 0, store.completedHabits] }
-    private var heat: [Int] { (0..<30).map { $0 == 29 ? store.completedHabits : 0 } }
+    private var rangeDays: Int? {
+        switch range {
+        case .week: 7
+        case .month: 30
+        case .all: nil
+        }
+    }
+
+    private var weekDates: [Date] { store.lastDays(7) }
+    private var monthDates: [Date] { store.lastDays(30) }
+
+    private var timeTotals: [(String, Double)] {
+        [("Sleep", store.routines.map(\.sleep).reduce(0, +)),
+         ("Study", store.routines.map(\.study).reduce(0, +)),
+         ("Work", store.routines.map(\.work).reduce(0, +))]
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 22) {
@@ -23,7 +35,7 @@ struct AnalyticsView: View {
                        subtitle: "Audit trail, habit completion trends, and milestone statistics") {
                 HStack(spacing: 4) {
                     ForEach(Range.allCases) { r in
-                        Button { range = r } label: {
+                        Button { withAnimation(Theme.spring) { range = r } } label: {
                             Text(r.rawValue).font(.system(size: 14, weight: .semibold))
                                 .foregroundStyle(range == r ? Theme.greenDark : Theme.muted)
                                 .padding(.horizontal, 16).padding(.vertical, 9)
@@ -34,12 +46,12 @@ struct AnalyticsView: View {
                     }
                 }
                 .padding(4)
-                .background(Capsule().fill(Theme.faint))
+                .background(Capsule().fill(Color.black.opacity(0.05)))
             }
 
             HStack(spacing: 20) {
                 statCard("TOTAL CHECK-INS", "checkmark.circle", Theme.green) {
-                    valueLine("\(store.completedHabits)", " Committed", Theme.green)
+                    valueLine("\(store.totalCheckIns(days: rangeDays))", " Committed", Theme.green)
                 }
                 statCard("LONGEST STREAK", "flame", Theme.orange) {
                     valueLine("\(store.longestStreak)", " Days Active", Theme.orange)
@@ -50,7 +62,8 @@ struct AnalyticsView: View {
                 statCard("TOP PERFORMING", "rosette", Theme.purple) {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(store.topHabit?.title ?? "—").font(.system(size: 17, weight: .bold)).lineLimit(1)
-                        Text("Highest Consistency").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.purple)
+                        Text(store.topHabit == nil ? "Add a habit to begin" : "Highest Consistency")
+                            .font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.purple)
                     }
                 }
             }
@@ -87,28 +100,29 @@ struct AnalyticsView: View {
     }
 
     private var velocityCard: some View {
-        VStack(alignment: .leading, spacing: 18) {
+        let counts = weekDates.map { store.checkIns(on: $0) }
+        let maxValue = max(counts.max() ?? 1, 1)
+        return VStack(alignment: .leading, spacing: 18) {
             HStack {
                 VStack(alignment: .leading, spacing: 3) {
                     Text("7-Day Completion Velocity").font(.system(size: 17, weight: .bold))
                     Text("Habits completed per day over the past week").font(.system(size: 13)).foregroundStyle(Theme.muted)
                 }
                 Spacer()
-                Pill(text: "\(velocity.reduce(0, +)) Check-ins", fg: Theme.greenDark, bg: Theme.greenSoft)
+                Pill(text: "\(counts.reduce(0, +)) Check-ins", fg: Theme.greenDark, bg: Theme.greenSoft)
             }
             HStack(alignment: .bottom, spacing: 14) {
-                ForEach(Array(weekdays.enumerated()), id: \.offset) { i, day in
-                    let value = velocity[i]
-                    let maxValue = max(velocity.max() ?? 1, 1)
+                ForEach(Array(weekDates.enumerated()), id: \.offset) { i, date in
                     VStack(spacing: 10) {
                         ZStack(alignment: .bottom) {
-                            Capsule().fill(Theme.faint)
+                            Capsule().fill(Color.black.opacity(0.06))
                             Capsule()
                                 .fill(LinearGradient(colors: [Color(hex: 0x5ED3B3), Theme.green], startPoint: .top, endPoint: .bottom))
-                                .frame(height: max(12, 200 * CGFloat(value) / CGFloat(maxValue)))
+                                .frame(height: counts[i] == 0 ? 12 : max(12, 200 * CGFloat(counts[i]) / CGFloat(maxValue)))
                         }
                         .frame(height: 200)
-                        Text(day).font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.muted)
+                        Text(date.formatted(.dateTime.weekday(.abbreviated)))
+                            .font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.muted)
                     }
                     .frame(maxWidth: .infinity)
                 }
@@ -127,7 +141,8 @@ struct AnalyticsView: View {
     }
 
     private var heatmapCard: some View {
-        VStack(alignment: .leading, spacing: 18) {
+        let heat = monthDates.map { store.checkIns(on: $0) }
+        return VStack(alignment: .leading, spacing: 18) {
             HStack {
                 VStack(alignment: .leading, spacing: 3) {
                     Text("30-Day Consistency Heatmap").font(.system(size: 17, weight: .bold))
@@ -140,7 +155,6 @@ struct AnalyticsView: View {
                 ForEach(Array(heat.enumerated()), id: \.offset) { _, value in
                     RoundedRectangle(cornerRadius: 10, style: .continuous)
                         .fill(heatColor(value))
-                        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Theme.line.opacity(value == 0 ? 1 : 0)))
                         .overlay(Text(value > 0 ? "\(value)" : "").font(.system(size: 12, weight: .bold)).foregroundStyle(.white))
                         .aspectRatio(1, contentMode: .fit)
                 }
@@ -163,7 +177,7 @@ struct AnalyticsView: View {
 
     private func heatColor(_ v: Int) -> Color {
         switch v {
-        case 0: Theme.faint
+        case 0: Color.black.opacity(0.06)
         case 1...2: Color(hex: 0xB7EBD3)
         case 3...4: Color(hex: 0x5ED3B3)
         default: Theme.green
@@ -171,18 +185,25 @@ struct AnalyticsView: View {
     }
 
     private var domainCard: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        let maxValue = max(timeTotals.map(\.1).max() ?? 1, 1)
+        return VStack(alignment: .leading, spacing: 16) {
             VStack(alignment: .leading, spacing: 3) {
                 Text("Life Domain Focus Distribution").font(.system(size: 17, weight: .bold))
-                Text("Check-in distribution across work, mind, body, and mindfulness")
+                Text("Hours logged in your Daily Routine entries (sleep, study, work)")
                     .font(.system(size: 13)).foregroundStyle(Theme.muted)
             }
-            let total = Double(max(domains.map(\.1).reduce(0, +), 1))
-            ForEach(domains, id: \.0) { name, count in
-                HStack(spacing: 14) {
-                    Text(name).font(.system(size: 14, weight: .semibold)).frame(width: 110, alignment: .leading)
-                    ProgressBar(value: Double(count) / total, tint: Theme.green, height: 10)
-                    Text("\(count)").font(.system(size: 13, design: .monospaced)).foregroundStyle(Theme.muted).frame(width: 30)
+            if store.routines.isEmpty {
+                Text("Add Daily Routine entries to see how your time is distributed.")
+                    .font(.system(size: 14)).foregroundStyle(Theme.muted)
+            } else {
+                ForEach(timeTotals, id: \.0) { name, hours in
+                    HStack(spacing: 14) {
+                        Text(name).font(.system(size: 14, weight: .semibold)).frame(width: 110, alignment: .leading)
+                        ProgressBar(value: hours / maxValue, tint: Theme.green, height: 10)
+                        Text(String(format: "%.1fh", hours))
+                            .font(.system(size: 13, design: .monospaced)).foregroundStyle(Theme.muted)
+                            .frame(width: 60, alignment: .trailing)
+                    }
                 }
             }
         }

@@ -12,16 +12,18 @@ struct ExpenseView: View {
     @State private var query = ""
 
     private var rows: [Transaction] {
-        store.transactions.filter { t in
-            let typeOK = switch filter {
-            case .all: true
-            case .expenses: t.type == .expense
-            case .income: t.type == .income
+        store.transactions
+            .filter { t in
+                let typeOK: Bool = switch filter {
+                case .all: true
+                case .expenses: t.type == .expense
+                case .income: t.type == .income
+                }
+                return typeOK && (query.isEmpty
+                    || t.category.localizedCaseInsensitiveContains(query)
+                    || t.account.localizedCaseInsensitiveContains(query))
             }
-            return typeOK && (query.isEmpty
-                || t.category.localizedCaseInsensitiveContains(query)
-                || t.account.localizedCaseInsensitiveContains(query))
-        }
+            .sorted { $0.date > $1.date }
     }
 
     var body: some View {
@@ -82,20 +84,15 @@ struct ExpenseView: View {
 
             HStack(spacing: 12) {
                 head("DATE", 110); head("TYPE", 100); head("ACCOUNT / PLATFORM", nil)
-                head("CATEGORY & PURPOSE", nil); head("RECEIPT", 80)
+                head("CATEGORY & PURPOSE", nil)
                 head("AMOUNT", 110, .trailing); head("ACTIONS", 70, .trailing)
             }
             .padding(.bottom, 10)
             Divider()
 
             if rows.isEmpty {
-                VStack(spacing: 8) {
-                    Image(systemName: "dollarsign.square").font(.system(size: 38)).foregroundStyle(Theme.muted.opacity(0.35))
-                    Text("No transactions found").font(.system(size: 16, weight: .semibold))
-                    Text("Click \"Record Transaction\" above to add your first expense or income.")
-                        .font(.system(size: 14)).foregroundStyle(Theme.muted)
-                }
-                .frame(maxWidth: .infinity, minHeight: 220)
+                EmptyState(icon: "dollarsign.square", title: "No transactions found",
+                           message: "Click \"Record Transaction\" above to add your first expense or income.")
             } else {
                 ForEach(rows) { t in
                     HStack(spacing: 12) {
@@ -107,12 +104,11 @@ struct ExpenseView: View {
                             .frame(width: 100, alignment: .leading)
                         Text(t.account).frame(maxWidth: .infinity, alignment: .leading)
                         Text(t.category).frame(maxWidth: .infinity, alignment: .leading)
-                        Image(systemName: "paperclip").foregroundStyle(Theme.muted).frame(width: 80, alignment: .leading)
                         Text((t.type == .income ? "+" : "−") + formatTaka(t.amount))
                             .font(.system(size: 14, weight: .bold, design: .monospaced))
                             .foregroundStyle(t.type == .income ? Theme.green : Theme.red)
                             .frame(width: 110, alignment: .trailing)
-                        Button { store.transactions.removeAll { $0.id == t.id } } label: { Image(systemName: "trash") }
+                        Button { store.remove(t.id, \.transactions) } label: { Image(systemName: "trash") }
                             .buttonStyle(.plain).foregroundStyle(Theme.muted).frame(width: 70, alignment: .trailing)
                     }
                     .font(.system(size: 14))

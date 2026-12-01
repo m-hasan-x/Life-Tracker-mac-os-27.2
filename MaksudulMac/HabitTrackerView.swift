@@ -1,4 +1,5 @@
 import SwiftUI
+import Combine
 
 struct HabitTrackerView: View {
     @EnvironmentObject var store: AppStore
@@ -10,9 +11,16 @@ struct HabitTrackerView: View {
     var body: some View {
         VStack(spacing: 24) {
             header
-            LazyVGrid(columns: columns, spacing: 20) {
-                ForEach(store.habits) { habit in
-                    HabitCard(habit: habit)
+            if store.habits.isEmpty {
+                EmptyState(icon: "checkmark.circle", title: "No habits yet",
+                           message: "Create your first daily habit to start building a streak.",
+                           actionTitle: "New Habit") { store.activeSheet = .habit(nil) }
+                    .card()
+            } else {
+                LazyVGrid(columns: columns, spacing: 20) {
+                    ForEach(store.habits) { habit in
+                        HabitCard(habit: habit)
+                    }
                 }
             }
             stackingEngine
@@ -29,7 +37,7 @@ struct HabitTrackerView: View {
             Spacer()
             Button { store.activeSheet = .reset } label: { Label("3-Min Reset", systemImage: "wind") }
                 .buttonStyle(OutlineButtonStyle(tint: Theme.green, fill: Theme.greenSoft))
-            Button { store.activeSheet = .newHabit } label: { Label("New Habit", systemImage: "plus") }
+            Button { store.activeSheet = .habit(nil)} label: { Label("New Habit", systemImage: "plus") }
                 .buttonStyle(FilledButtonStyle())
         }
         .padding(20)
@@ -59,24 +67,25 @@ struct HabitTrackerView: View {
                 .buttonStyle(FilledButtonStyle())
                 .padding(.bottom, 1)
             }
-            HStack {
-                ForEach(store.stacks) { stack in
-                    HStack(spacing: 6) {
-                        Text("After").foregroundStyle(Theme.muted)
-                        Text(stack.trigger).fontWeight(.bold)
-                        Text("→").foregroundStyle(Theme.muted)
-                        Text(stack.action).fontWeight(.bold)
-                        Button { store.stacks.removeAll { $0.id == stack.id } } label: {
-                            Image(systemName: "xmark").font(.system(size: 9, weight: .bold))
+            if !store.stacks.isEmpty {
+                VStack(alignment: .leading, spacing: 8) {
+                    ForEach(store.stacks) { stack in
+                        HStack(spacing: 6) {
+                            Text("After").foregroundStyle(Theme.muted)
+                            Text(stack.trigger).fontWeight(.bold)
+                            Text("→").foregroundStyle(Theme.muted)
+                            Text(stack.action).fontWeight(.bold)
+                            Button { store.remove(stack.id, \.stacks) } label: {
+                                Image(systemName: "xmark").font(.system(size: 9, weight: .bold))
+                            }
+                            .buttonStyle(.plain).foregroundStyle(Theme.muted)
                         }
-                        .buttonStyle(.plain).foregroundStyle(Theme.muted)
+                        .font(.system(size: 13))
+                        .padding(.horizontal, 16).padding(.vertical, 10)
+                        .background(Capsule().fill(Color.white.opacity(0.6)))
+                        .overlay(Capsule().stroke(Theme.glassBorder))
                     }
-                    .font(.system(size: 13))
-                    .padding(.horizontal, 16).padding(.vertical, 10)
-                    .background(Capsule().fill(Theme.canvas))
-                    .overlay(Capsule().stroke(Theme.line))
                 }
-                Spacer()
             }
         }
         .padding(22)
@@ -89,32 +98,33 @@ struct HabitCard: View {
     let habit: Habit
 
     var body: some View {
+        let done = habit.isDoneToday
         VStack(alignment: .leading, spacing: 16) {
             HStack(alignment: .top, spacing: 14) {
-                Button { withAnimation(.easeInOut(duration: 0.2)) { store.toggle(habit) } } label: {
+                Button { withAnimation(Theme.spring) { store.toggle(habit) } } label: {
                     Image(systemName: "checkmark")
-                        .opacity(habit.isDone ? 1 : 0)
+                        .opacity(done ? 1 : 0)
                         .font(.system(size: 15, weight: .bold)).foregroundStyle(Color.white)
                         .frame(width: 44, height: 44)
                         .background(RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .fill(habit.isDone ? Theme.green : Color.white))
+                            .fill(done ? Theme.green : Color.white.opacity(0.7)))
                         .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .stroke(habit.isDone ? Theme.green : Theme.line, lineWidth: 1.5))
+                            .stroke(done ? Theme.green : Theme.line, lineWidth: 1.5))
                 }
                 .buttonStyle(.plain)
 
                 VStack(alignment: .leading, spacing: 4) {
                     Text(habit.title)
                         .font(.system(size: 16, weight: .bold))
-                        .strikethrough(habit.isDone)
-                        .foregroundStyle(habit.isDone ? Theme.muted : Theme.ink)
+                        .strikethrough(done)
+                        .foregroundStyle(done ? Theme.muted : Theme.ink)
                         .fixedSize(horizontal: false, vertical: true)
                     Text(habit.timeRange)
                         .font(.system(size: 13, design: .monospaced)).foregroundStyle(Theme.muted)
                 }
                 Spacer(minLength: 0)
-                Button { store.delete(habit) } label: {
-                    Image(systemName: "trash").foregroundStyle(Theme.muted.opacity(0.5))
+                Button { store.remove(habit.id, \.habits) } label: {
+                    Image(systemName: "trash").foregroundStyle(Theme.muted.opacity(0.6))
                 }
                 .buttonStyle(.plain)
             }
@@ -135,14 +145,14 @@ struct HabitCard: View {
         }
         .padding(20)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .card(border: habit.isDone ? Theme.greenBorder : Theme.line, radius: 22, lineWidth: 1.5)
+        .card(border: done ? Theme.greenBorder : Theme.glassBorder, radius: 22, lineWidth: 1.5)
     }
 }
 
 // MARK: - 3-minute reset
 
 struct ResetSheet: View {
-    @Environment(\.dismiss) private var dismiss
+    @EnvironmentObject var store: AppStore
     @State private var remaining = 180
     @State private var running = false
     private let timer = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
@@ -159,12 +169,14 @@ struct ResetSheet: View {
             HStack(spacing: 12) {
                 Button(running ? "Pause" : (remaining == 180 ? "Start" : "Resume")) { running.toggle() }
                     .buttonStyle(FilledButtonStyle(fullWidth: true))
-                Button("Close") { dismiss() }
-                    .buttonStyle(OutlineButtonStyle(tint: Theme.muted, fill: Theme.faint, fullWidth: true))
+                Button("Close") { store.activeSheet = nil }
+                    .buttonStyle(OutlineButtonStyle(tint: Theme.muted, fullWidth: true))
+                    .keyboardShortcut(.cancelAction)
             }
         }
         .padding(30)
         .frame(width: 420)
+        .glassModal()
         .onReceive(timer) { _ in
             guard running else { return }
             if remaining > 0 { remaining -= 1 } else { running = false }
